@@ -36,6 +36,21 @@ Stop-LLMServer -All
 
 Endpoint di ogni server: `POST /api/prompt`, `GET /api/status`, `POST /api/session/reset`, `GET /api/health`.
 
+## TaDaMoo dal terminale
+
+Il modulo porta l'harness TaDaMoo nella riga di comando, senza altri programmi (PowerShell 5.1 o 7; TaDaMoo deve girare, anche su un altro PC):
+
+```powershell
+Import-Module .\PSLLMKit.psd1
+Enable-TaDaMooPrefix        # Invio manda all'harness le righe che cominciano con il prefisso
+```
+
+- `§ fai questo` apre una conversazione nuova nella cartella corrente (la precedente di questa finestra viene cancellata). `§§ e ora questo` continua la stessa e le manda anche il testo del terminale dall'ultima riga `§`/`§§`.
+- Il risultato dell'agente compare sotto la riga, con una barra a sinistra e nel colore scelto (predefinito blu elettrico `#2E7BFF`); le righe degli strumenti sono grigie.
+- Se l'agente vuole che la tua shell faccia qualcosa (cd, variabili, ambienti virtuali, ssh), scrive UNA riga sul prompt e aspetta il tuo Invio.
+- `tadamoo` (alias di `Invoke-TaDaMoo`) apre una conversazione con un agente nella cartella corrente; `tadamoo "compito"` fa un solo compito.
+- Impostazioni in `%APPDATA%\TaDaMoo	erminal.json`: `prefix`, `color`, `server` (predefinito `http://127.0.0.1:7232`), `key`, `mode`. Il livello di permesso lo decide il server: un `mode` più alto di quello impostato in Settings viene rifiutato.
+
 ## Struttura
 
 ```
