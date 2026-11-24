@@ -26,6 +26,7 @@ Export-ModuleMember -Function @(
     'Invoke-CLITool'
     'Enable-TaDaMooPrefix'
     'Disable-TaDaMooPrefix'
+    'Close-TaDaMooTerminal'
     'Invoke-TaDaMoo'
     'Invoke-TaDaMooLine'
     'Set-TaDaMooPending'

@@ -27,13 +27,21 @@ function Enable-TaDaMooPrefix {
         [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
     }
     # a command written by the agent is put on the next prompt as soon as the shell waits for input
-    $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -SupportEvent -Action {
-        if ($script:TdmState.Pending) { Set-TaDaMooPending }
-    }
+    $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -SupportEvent -Action { Set-TaDaMooPending }          # does nothing when nothing is waiting
     # the window's conversation and its transcript file go away with it
-    $null = Register-EngineEvent -SourceIdentifier 'PowerShell.Exiting' -SupportEvent -Action {
-        try { Stop-TaDaMooSession (Get-TaDaMooSettings) } catch { }
-        if ($script:TdmState.Transcript) { try { Stop-Transcript | Out-Null } catch { }; Remove-Item -LiteralPath $script:TdmState.Transcript -Force -ErrorAction SilentlyContinue }
+    $null = Register-EngineEvent -SourceIdentifier 'PowerShell.Exiting' -SupportEvent -Action { Close-TaDaMooTerminal }
+}
+
+function Close-TaDaMooTerminal {
+    # the window's conversation is dismissed and its transcript file removed (a scriptblock registered as an event action cannot see this module's variables, so it calls this)
+    [CmdletBinding()]
+    param()
+    try { Stop-TaDaMooSession (Get-TaDaMooSettings) } catch { }
+    $file = $script:TdmState.Transcript
+    if ($file) {
+        try { $null = Stop-Transcript -ErrorAction Stop } catch { }
+        Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+        $script:TdmState.Transcript = ''
     }
 }
 
@@ -42,6 +50,6 @@ function Disable-TaDaMooPrefix {
     param()
     Set-PSReadLineKeyHandler -Key Enter -Function AcceptLine
     Unregister-Event -SourceIdentifier 'PowerShell.OnIdle' -ErrorAction SilentlyContinue
-    try { $null = Stop-Transcript -ErrorAction Stop } catch { }
-    Stop-TaDaMooSession (Get-TaDaMooSettings)
+    Unregister-Event -SourceIdentifier 'PowerShell.Exiting' -ErrorAction SilentlyContinue
+    Close-TaDaMooTerminal
 }

@@ -17,6 +17,8 @@
         'Invoke-CLITool'
         'Enable-TaDaMooPrefix'
         'Disable-TaDaMooPrefix'
+        'Close-TaDaMooTerminal'
+    'Close-TaDaMooTerminal'
         'Invoke-TaDaMoo'
         'Invoke-TaDaMooLine'
         'Set-TaDaMooPending'
