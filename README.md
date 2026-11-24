@@ -62,3 +62,7 @@ webapp/src/server/      orchestratore, adapter dei CLI, WebSocket, git checkpoin
 webapp/src/client/      frontend React
 readme.html             documentazione completa
 ```
+
+## Licenza
+
+La stessa di TaDaMoo (file `LICENSE`): il modulo ne fa parte. La porta predefinita del server HTTP e 37421.

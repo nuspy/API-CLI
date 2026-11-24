@@ -178,7 +178,7 @@ $script:ServerScriptBlock = {
 function Start-HttpServerInternal {
     param(
         [Parameter(Mandatory)][string]$App,
-        [int]$Port = 8080
+        [int]$Port = 37421
     )
 
     if ($script:ServerInstances.Contains($App)) {

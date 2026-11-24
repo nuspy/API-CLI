@@ -5,7 +5,7 @@ $script:ConfigFile = Join-Path $script:ConfigDir 'config.json'
 
 $script:DefaultConfig = @{
     DefaultProvider = 'claude'
-    Port            = 8080
+    Port            = 37421
 }
 
 function Initialize-LLMConfig {
