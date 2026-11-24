@@ -8,6 +8,8 @@ function Enable-TaDaMooPrefix {
     #>
     [CmdletBinding()]
     param()
+    # only in a window a person types in: not in a script, a pipe or a host without PSReadLine
+    if ($Host.Name -ne 'ConsoleHost' -or [Console]::IsInputRedirected -or -not (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue)) { return }
     $s = Get-TaDaMooSettings
     $script:TdmState.Transcript = Join-Path ([IO.Path]::GetTempPath()) ("tadamoo-terminal-{0}.txt" -f $PID)
     try { $null = Start-Transcript -Path $script:TdmState.Transcript -Force -ErrorAction Stop; Set-TaDaMooMark } catch { $script:TdmState.Transcript = '' }
@@ -27,6 +29,11 @@ function Enable-TaDaMooPrefix {
     # a command written by the agent is put on the next prompt as soon as the shell waits for input
     $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -SupportEvent -Action {
         if ($script:TdmState.Pending) { Set-TaDaMooPending }
+    }
+    # the window's conversation and its transcript file go away with it
+    $null = Register-EngineEvent -SourceIdentifier 'PowerShell.Exiting' -SupportEvent -Action {
+        try { Stop-TaDaMooSession (Get-TaDaMooSettings) } catch { }
+        if ($script:TdmState.Transcript) { try { Stop-Transcript | Out-Null } catch { }; Remove-Item -LiteralPath $script:TdmState.Transcript -Force -ErrorAction SilentlyContinue }
     }
 }
 
