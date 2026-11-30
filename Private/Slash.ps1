@@ -126,7 +126,8 @@ function Invoke-TaDaMooSlash {
     if ($r.unknown) { return $null }
     foreach ($l in @($r.lines)) { [Console]::Out.WriteLine([string]$l) }
     switch ([string]$r.action) {
-        'new_session' { New-TaDaMooSession $Settings (Get-TaDaMooTerminalInfo).cwd }
+        'new_session' { New-TaDaMooSession $Settings (Get-TaDaMooTerminalInfo).cwd -Say }
+        'resume' { Resume-TaDaMooSession ([string]$r.value) $Settings }
         'copy' { try { Set-Clipboard -Value ([string]$r.value) } catch { Write-TaDaMooStep ([string]$_) } }
         'export' {
             $file = Join-Path (Get-Location -PSProvider FileSystem).ProviderPath ("tadamoo-$id.txt")

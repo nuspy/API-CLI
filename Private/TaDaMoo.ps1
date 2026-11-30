@@ -104,23 +104,88 @@ function Get-TaDaMooTerminalInfo {
 # -- the conversation of this terminal ------------------------------------------------------------------------------
 
 function Stop-TaDaMooSession([hashtable]$Settings) {
+    # leaving a conversation keeps it, with its name, to be found again (tadamoo --continue, /resume, the list of Agentic coding); one with nothing said in it is deleted
     $id = $script:TdmState.Session
     if ($id) {
-        try { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/close" -Body @{} -Settings $Settings } catch { }
-        try { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/delete" -Body @{} -Settings $Settings } catch { }
+        $said = $true
+        try {
+            $h = Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$id/history" -Settings $Settings
+            $said = (@($h.messages).Count -gt 0) -or ([int]$h.turns -gt 0)
+        } catch { }                                          # a server that does not answer: the conversation stays
+        if (-not $said) {
+            try { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/close" -Body @{} -Settings $Settings } catch { }
+            try { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/delete" -Body @{} -Settings $Settings } catch { }
+        }
     }
     $script:TdmState.Session = $null; $script:TdmState.Seq = 0
 }
 
-function New-TaDaMooSession([hashtable]$Settings, [string]$Cwd) {
-    Stop-TaDaMooSession $Settings                            # the one before is dismissed and deleted
-    $make = @{ workspace = $Cwd; worktree = 'off'; title = 'terminal'; channel = 'terminal' }
+function New-TaDaMooSession([hashtable]$Settings, [string]$Cwd, [switch]$Say) {
+    Stop-TaDaMooSession $Settings                            # the one before stays, unless nothing was said in it
+    $make = @{ workspace = $Cwd; worktree = 'off'; origin = 'terminal' }    # the server names it and lists it with the folder
     if ($Settings.mode) { $make['mode'] = $Settings.mode }
     $made = Invoke-TaDaMooApi -Method POST -Path '/api/agent/sessions' -Settings $Settings -Body $make
     $id = if ($made.session -is [string]) { $made.session } elseif ($made.session.id) { $made.session.id } else { $made.id }
     if (-not $id) { throw 'TaDaMoo did not say which conversation it made.' }
     $script:TdmState.Session = [string]$id; $script:TdmState.Seq = 0
     if ($Settings.effort) { Set-TaDaMooEffort $Settings $Settings.effort }
+    if ($Say -and $made.session.title) { Write-TaDaMooStep $(if ($Settings.lang -eq 'en') { "conversation: $($made.session.title)" } else { "conversazione: $($made.session.title)" }) }
+}
+
+function ConvertTo-TaDaMooFolderKey([string]$Path) {
+    ([string]$Path).Replace('\', '/').TrimEnd('/').ToLowerInvariant()
+}
+
+function Find-TaDaMooLastSession {
+    # the conversation of this folder used last (one of the terminal or one of Agentic coding), with something said in it; $null when there is none
+    param([hashtable]$Settings, [string]$Cwd)
+    $want = ConvertTo-TaDaMooFolderKey $Cwd
+    $all = Invoke-TaDaMooApi -Method GET -Path '/api/agent/sessions' -Settings $Settings
+    $rows = @(@($all.sessions) | Where-Object { $_.state -ne 'closed' -and -not $_.ask_only -and [int]$_.turns -gt 0 -and (ConvertTo-TaDaMooFolderKey $_.workspace) -eq $want })
+    if (-not $rows.Count) { return $null }
+    $rows | Sort-Object -Property @{ Expression = { [double]$_.updated } } -Descending | Select-Object -First 1
+}
+
+function Show-TaDaMooHistory {
+    # what was said in a conversation, in the colours of a live one: the person's words, the steps of the agent, its answers
+    param([string]$Id, [hashtable]$Settings)
+    $esc = [char]27
+    $h = Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$Id/history" -Settings $Settings
+    foreach ($m in @($h.messages)) {
+        if ($m.role -eq 'user') {
+            $text = if ($m.raw) { [string]$m.raw } else { [string]$m.content }
+            $text = ($text -split "\r?\n\r?\n\[the terminal since your last answer")[0].Trim()
+            if (-not $text -or $text.StartsWith('[terminal] ')) { continue }      # the note of the shell is the harness's, not the person's words
+            $first = $true
+            foreach ($line in ($text -split "\r?\n")) {
+                Out-TaDaMooLine ("$esc[1m" + $(if ($first) { '> ' } else { '  ' }) + $line + "$esc[0m"); $first = $false
+            }
+        }
+        elseif ($m.role -eq 'assistant') {
+            foreach ($c in @($m.tool_calls)) {
+                $fn = if ($c.function) { $c.function } else { $c }
+                if (-not $fn.name) { continue }
+                $argText = if ($fn.arguments -is [string]) { [string]$fn.arguments } else { ($fn.arguments | ConvertTo-Json -Compress -Depth 3) }
+                $argText = $argText -replace '\s+', ' '
+                if ($argText.Length -gt 80) { $argText = $argText.Substring(0, 80) + '...' }
+                Write-TaDaMooStep ("{0} {1}" -f $fn.name, $argText) ([string]$fn.name)
+            }
+            if ($m.content -is [string] -and $m.content.Trim()) { Write-TaDaMooResult ([string]$m.content) $Settings }
+        }
+    }
+}
+
+function Resume-TaDaMooSession {
+    # moves to a conversation that exists (the last of the folder, or one chosen with /resume) and shows what was said in it
+    param([string]$Id, [hashtable]$Settings)
+    if ($Id -ne $script:TdmState.Session) { Stop-TaDaMooSession $Settings }
+    $script:TdmState.Session = $Id
+    $script:TdmState.Seq = Get-TaDaMooLastSeq $Id $Settings
+    Show-TaDaMooHistory $Id $Settings
+    try {
+        $rec = (Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$Id/history" -Settings $Settings).session
+        if ($rec.title) { Write-TaDaMooStep $(if ($Settings.lang -eq 'en') { "conversation: $($rec.title)" } else { "conversazione: $($rec.title)" }) }
+    } catch { }
 }
 
 function Set-TaDaMooEffort {
