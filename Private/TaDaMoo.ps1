@@ -77,8 +77,12 @@ function Invoke-TaDaMooApi {
         $args['Body'] = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 8 -Compress))
         $args['ContentType'] = 'application/json; charset=utf-8'
     }
+    $script:TdmState.ApiDown = $false
     try { $resp = Invoke-WebRequest @args } catch {
         $msg = $_.Exception.Message
+        # no answer at all (timeout, refused, reset) or a server error: the server is busy or gone for a while, which the one who is waiting for it may outlast
+        $reply = $_.Exception.Response
+        $script:TdmState.ApiDown = (-not $reply) -or ([int]$reply.StatusCode -ge 500)
         $body = if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $_.ErrorDetails.Message } else { '' }
         if (-not $body -and $_.Exception.Response -and ($_.Exception.Response | Get-Member -Name GetResponseStream -ErrorAction SilentlyContinue)) {
             try { $body = (New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())).ReadToEnd() } catch { }
@@ -202,7 +206,7 @@ function Send-TaDaMooMessage {
     param([string]$Text, [hashtable]$Settings, [hashtable]$Editor)
     $id = $script:TdmState.Session
     $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/send" -Body @{ text = $Text; terminal = (Get-TaDaMooTerminalInfo) } -Settings $Settings
-    $command = ''; $last = ''; $finished = $false
+    $command = ''; $last = ''; $finished = $false; $silent = $false
     $ed = $Editor
     if ($ed) { $ed.Settings = $Settings; $script:TdmState.Editor = $ed; Show-TaDaMooEditor $ed }
     try {
@@ -215,7 +219,18 @@ function Send-TaDaMooMessage {
                     if ($r -eq 'submit') { Submit-TaDaMooWhileBusy $ed $Settings } else { Show-TaDaMooEditor $ed }
                 } else { Start-Sleep -Milliseconds 25 }
             } while ((Get-Date) -lt $until)
-            $got = Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$id/events?after=$($script:TdmState.Seq)" -Settings $Settings
+            try {
+                $got = Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$id/events?after=$($script:TdmState.Seq)" -Settings $Settings
+            } catch {
+                # a server that does not answer for a while must not end the turn: the agent goes on without us, so we go on asking (Ctrl+C stops it)
+                if (-not $script:TdmState.ApiDown) { throw }
+                if (-not $silent) {
+                    Write-TaDaMooStep $(if ($Settings.lang -eq 'en') { 'the server does not answer: trying again (Ctrl+C stops the work)' } else { 'il server non risponde: riprovo (Ctrl+C ferma il lavoro)' })
+                    $silent = $true
+                }
+                continue
+            }
+            if ($silent) { Write-TaDaMooStep $(if ($Settings.lang -eq 'en') { 'the server answers again' } else { 'il server risponde di nuovo' }); $silent = $false }
             foreach ($e in @($got.events)) {
                 if ($e.seq -gt $script:TdmState.Seq) { $script:TdmState.Seq = [int]$e.seq }
                 switch ($e.event) {
