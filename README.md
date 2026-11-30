@@ -49,7 +49,12 @@ Enable-TaDaMooPrefix        # Invio manda all'harness le righe che cominciano co
 - Il risultato dell'agente compare sotto la riga, con una barra a sinistra e nel colore scelto (predefinito blu elettrico `#2E7BFF`); le righe degli strumenti sono grigie.
 - Se l'agente vuole che la tua shell faccia qualcosa (cd, variabili, ambienti virtuali, ssh), scrive UNA riga sul prompt e aspetta il tuo Invio.
 - `tadamoo` (alias di `Invoke-TaDaMoo`) apre una conversazione con un agente nella cartella corrente; `tadamoo "compito"` fa un solo compito.
-- Impostazioni in `%APPDATA%\TaDaMoo	erminal.json`: `prefix`, `color`, `server` (predefinito `http://127.0.0.1:7232`), `key`, `mode`. Il livello di permesso lo decide il server: un `mode` più alto di quello impostato in Settings viene rifiutato.
+- Impostazioni in `%APPDATA%\TaDaMoo\terminal.json`: `prefix`, `color`, `server` (predefinito `http://127.0.0.1:7232`), `key`, `mode`. Il livello di permesso lo decide il server: un `mode` più alto di quello impostato in Settings viene rifiutato.
+
+- I comandi della Chat con la barra (`/help`, `/new`, `/model`, `/effort`, `/mode`, `/plan`, `/stop`, `/rename`, `/export`, le skill...) funzionano in `tadamoo` e dopo il prefisso: scrivendo `/` si apre un menu con completamento e scorrimento, e a fianco di ogni comando una breve descrizione nella lingua scelta (`lang` in `terminal.json`).
+- Il prompt di `tadamoo` è un piccolo editor: Maiusc+Invio (o barra rovesciata e Invio) va a capo; frecce tra i caratteri, Ctrl+frecce tra le parole, Maiusc+Canc toglie una parola; Su e Giù si muovono tra le righe e poi tra i prompt precedenti (la bozza non si perde).
+- Si può scrivere mentre l'agente lavora: la riga arriva all'agente come nella Chat (unita al lavoro, in coda o fatta prima) e il terminale dice cosa è stato deciso. Un server che non risponde per un po' non chiude il terminale: lo dice e riprova.
+- Le risposte sono disegnate dal server con la libreria `rich` (titoli, elenchi, tabelle, codice con la sintassi) e i passi dell'agente sono colorati per tipo di lavoro.
 
 ## Struttura
 
