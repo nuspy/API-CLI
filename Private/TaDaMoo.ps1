@@ -7,8 +7,10 @@ $script:TdmDefaults = [ordered]@{
     server = 'http://127.0.0.1:7232'
     key    = ''
     mode   = ''                             # empty: the level the server gives the chat; a level above the one set in Settings is refused by the server
+    lang   = 'it'                           # the language of the commands' descriptions and answers: it or en
+    effort = ''                             # the thinking level a new conversation of the terminal starts with: none low medium high xhigh max auto; empty: the profile's
 }
-$script:TdmState = @{ Session = $null; Cwd = ''; Mark = 0; Transcript = ''; Pending = ''; Seq = 0 }
+$script:TdmState = @{ Session = $null; Cwd = ''; Mark = 0; Transcript = ''; Pending = ''; Seq = 0; Commands = $null; CommandsAt = $null; History = @(); Editor = $null }
 
 function Get-TaDaMooSettingsPath {
     $base = if ($env:APPDATA) { Join-Path $env:APPDATA 'TaDaMoo' } else { Join-Path $HOME '.tadamoo' }
@@ -38,13 +40,29 @@ function ConvertTo-TaDaMooAnsi([string]$Hex) {
 }
 
 function Write-TaDaMooResult([string]$Text, [hashtable]$Settings) {
-    # the bar on the left keeps the agent's words recognisable where there is no colour
+    # the agent's answer: its Markdown coloured by the server (headings, bold, lists, tables, code with its syntax), after a bar in the accent colour that keeps it recognisable where there is no colour
     $on = ConvertTo-TaDaMooAnsi $Settings.color; $off = "$([char]27)[0m"
-    foreach ($line in ($Text -split "\r?\n")) { [Console]::Out.WriteLine("$on$([char]0x2502) $line$off") }
+    $bar = "$on$([char]0x2502)$off "
+    $lines = $null
+    try {
+        $got = Invoke-TaDaMooApi -Method POST -Path '/api/cli/render' -Body @{ text = $Text; width = ((Get-TaDaMooWidth) - 3); accent = [string]$Settings.color } -Settings $Settings
+        if ($got.ansi) { $lines = @(([string]$got.ansi) -split "\r?\n") }
+    } catch { $lines = $null }
+    if ($null -eq $lines) { $lines = @($Text -split "\r?\n") }
+    foreach ($line in $lines) { Out-TaDaMooLine ($bar + $line + $off) }
 }
 
-function Write-TaDaMooStep([string]$Text) {
-    [Console]::Out.WriteLine("$([char]27)[90m  $Text$([char]27)[0m")
+function Write-TaDaMooStep([string]$Text, [string]$Tool = '') {
+    # a step of the agent, grey, or in a colour that says what kind of work it is: looking (cyan), changing (yellow), commands (magenta), the web (blue); an error is red
+    $esc = [char]27
+    $code = '90'
+    if ($Tool) {
+        if ($Tool -match '(?i)shell|exec|run_|terminal|bash|powershell|command') { $code = '35' }
+        elseif ($Tool -match '(?i)write|edit|create|replace|delete|move|copy|save|publish|install') { $code = '33' }
+        elseif ($Tool -match '(?i)browse|web|fetch|http|url|online') { $code = '34' }
+        elseif ($Tool -match '(?i)read|list|search|find|grep|glob|get|open|view|recall|outline|query') { $code = '36' }
+    } elseif ($Text -match '^(?i)(error|the conversation is blocked)') { $code = '31' }
+    Out-TaDaMooLine "$esc[${code}m  $Text$esc[0m"
 }
 
 # -- the server -----------------------------------------------------------------------------------------------------
@@ -98,6 +116,16 @@ function New-TaDaMooSession([hashtable]$Settings, [string]$Cwd) {
     $id = if ($made.session -is [string]) { $made.session } elseif ($made.session.id) { $made.session.id } else { $made.id }
     if (-not $id) { throw 'TaDaMoo did not say which conversation it made.' }
     $script:TdmState.Session = [string]$id; $script:TdmState.Seq = 0
+    if ($Settings.effort) { Set-TaDaMooEffort $Settings $Settings.effort }
+}
+
+function Set-TaDaMooEffort {
+    # the thinking level of the open conversation, with the names of the Chat's /effort (high and auto are the profile's own)
+    param([hashtable]$Settings, [string]$Level)
+    $map = @{ none = 'none'; off = 'none'; low = 'low'; medium = 'medium'; high = ''; auto = ''; 'default' = ''; xhigh = 'xhigh'; max = 'max' }
+    $want = $Level.ToLowerInvariant()
+    if (-not $map.ContainsKey($want)) { throw "the thinking level is one of: none, low, medium, high, xhigh, max, auto" }
+    $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$($script:TdmState.Session)/effort" -Body @{ level = $map[$want] } -Settings $Settings
 }
 
 function Get-TaDaMooTranscriptSince {
@@ -124,6 +152,8 @@ function Set-TaDaMooMark {
 
 function Send-TaDaMooAnswer($Ask, [hashtable]$Settings) {
     # a question the agent waits on (permission to run something): asked here, in the terminal; Enter alone is the last choice, which is a refusal
+    $ed = $script:TdmState.Editor
+    if ($ed) { Hide-TaDaMooEditor $ed }
     $options = @($Ask.options | Where-Object { $_.value })
     if (-not $options) { Write-TaDaMooStep "the agent asks: $($Ask.question) (answer it in the TaDaMoo page)"; return }
     [Console]::Out.WriteLine("$([char]27)[33m? $($Ask.question)$([char]27)[0m")
@@ -134,15 +164,57 @@ function Send-TaDaMooAnswer($Ask, [hashtable]$Settings) {
     $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$($script:TdmState.Session)/answer" -Body @{ ask = $Ask.id; value = $chosen.value } -Settings $Settings
 }
 
+function Get-TaDaMooRouteWords {
+    # what the agent did with a message that came while it worked, in a few ASCII words of the person's language
+    param([string]$Lang, $Event)
+    $it = $Lang -ne 'en'
+    switch ([string]$Event.how) {
+        'steer' { if ($it) { '-> unito al lavoro in corso' } else { '-> joined to the work in hand' } }
+        'queue' { if ($it) { '-> in coda: parte quando il lavoro in corso finisce' } else { '-> queued: it starts when the work in hand is done' } }
+        'urgent' { if ($it) { '-> urgente: lo faccio prima, poi riprendo il lavoro' } else { '-> urgent: done first, then the work in hand goes on' } }
+        'parallel' { if ($it) { '-> in parallelo al lavoro in corso' } else { '-> in parallel with the work in hand' } }
+        default { '-> ' + [string]$Event.how }
+    }
+}
+
+function Submit-TaDaMooWhileBusy {
+    # a line typed while the agent works goes to it as it would in the Chat: the agent looks at it and joins it to the work, queues it or does it first; a command of the Chat is carried out
+    param([hashtable]$Ed, [hashtable]$Settings)
+    $text = $Ed.Buf.Trim()
+    $Ed.Buf = ''; $Ed.Pos = 0; $Ed.Sel = 0; $Ed.Closed = $false; $Ed.Hist = -1; $Ed.Draft = ''
+    if (-not $text) { Show-TaDaMooEditor $Ed; return }
+    Add-TaDaMooHistory $text
+    Out-TaDaMooLine ("$([char]27)[90m> " + ($text -replace "`n", "$([char]27)[0m$([char]27)[90m`n  ") + "$([char]27)[0m")
+    try {
+        if ($text.StartsWith('/')) {
+            $send = Invoke-TaDaMooSlash $text $Settings
+            if ($null -eq $send) { $send = $text }
+            $text = [string]$send
+        }
+        if ($text) { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$($script:TdmState.Session)/send" -Body @{ text = $text; terminal = (Get-TaDaMooTerminalInfo) } -Settings $Settings }
+    } catch { Write-TaDaMooStep ("error: " + [string]$_) }
+    Show-TaDaMooEditor $Ed
+}
+
 function Send-TaDaMooMessage {
-    # sends one message and prints what the agent does until it is done; returns the command it wants on the prompt, or ''
-    param([string]$Text, [hashtable]$Settings)
+    # sends one message and prints what the agent does until it is done; returns the command it wants on the prompt, or ''.
+    # With -Editor the person goes on typing while it works: a line sent then is looked at by the agent (joined to the task, queued, or done first).
+    param([string]$Text, [hashtable]$Settings, [hashtable]$Editor)
     $id = $script:TdmState.Session
     $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/send" -Body @{ text = $Text; terminal = (Get-TaDaMooTerminalInfo) } -Settings $Settings
     $command = ''; $last = ''; $finished = $false
+    $ed = $Editor
+    if ($ed) { $ed.Settings = $Settings; $script:TdmState.Editor = $ed; Show-TaDaMooEditor $ed }
     try {
         while ($true) {
-            Start-Sleep -Milliseconds 400
+            $until = (Get-Date).AddMilliseconds(400)
+            do {
+                if ($ed -and (& $script:TdmKeys.Available)) {
+                    $k = & $script:TdmKeys.Read
+                    $r = Update-TaDaMooEditor $ed $k
+                    if ($r -eq 'submit') { Submit-TaDaMooWhileBusy $ed $Settings } else { Show-TaDaMooEditor $ed }
+                } else { Start-Sleep -Milliseconds 25 }
+            } while ((Get-Date) -lt $until)
             $got = Invoke-TaDaMooApi -Method GET -Path "/api/agent/sessions/$id/events?after=$($script:TdmState.Seq)" -Settings $Settings
             foreach ($e in @($got.events)) {
                 if ($e.seq -gt $script:TdmState.Seq) { $script:TdmState.Seq = [int]$e.seq }
@@ -153,11 +225,13 @@ function Send-TaDaMooMessage {
                         if ($d.type -eq 'tool_start') {
                             $argText = (($d.arguments | ConvertTo-Json -Compress -Depth 3) -replace '\s+', ' ')
                             if ($argText.Length -gt 80) { $argText = $argText.Substring(0, 80) + '...' }
-                            Write-TaDaMooStep ("{0} {1}" -f $d.name, $argText)
+                            Write-TaDaMooStep ("{0} {1}" -f $d.name, $argText) ([string]$d.name)
                         }
                         elseif ($d.type -eq 'assistant' -and $d.content) { $last = [string]$d.content; Write-TaDaMooResult $last $Settings }
                     }
                     'ask' { Send-TaDaMooAnswer $e $Settings }
+                    'routed' { if ($ed) { Out-TaDaMooLine ("$([char]27)[90m  " + (Get-TaDaMooRouteWords $Settings.lang $e) + "$([char]27)[0m") } }
+                    'dropped' { if ($ed) { Write-TaDaMooStep $(if ($Settings.lang -eq 'en') { '-> message dropped' } else { '-> messaggio scartato' }) } }
                     'retrying' { Write-TaDaMooStep ("waiting for the model (attempt {0}): {1}" -f $e.attempt, ([string]$e.error).Substring(0, [Math]::Min(120, ([string]$e.error).Length))) }
                     'error' { Write-TaDaMooStep "error: $($e.message)" }
                 }
@@ -166,6 +240,7 @@ function Send-TaDaMooMessage {
         }
         $finished = $true
     } finally {
+        if ($ed) { Hide-TaDaMooEditor $ed; $script:TdmState.Editor = $null }
         if (-not $finished) { try { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/cancel" -Body @{} -Settings $Settings } catch { } }       # Ctrl+C stops the turn
     }
     if ($got.state -eq 'blocked') { Write-TaDaMooStep "the conversation is blocked: $($got.blocked)" }
@@ -179,18 +254,28 @@ function Invoke-TaDaMooLine {
     $continue = $Line.StartsWith($p + $p)
     $body = $Line.Substring(($(if ($continue) { 2 * $p.Length } else { $p.Length }))).Trim()
     if (-not $body) { Write-TaDaMooStep "write what you want after $p ($p$p goes on with the last conversation)"; return }
+    $oldEncoding = Use-TaDaMooUtf8
     try {
         $info = Get-TaDaMooTerminalInfo
+        $isCommand = $body.StartsWith('/')
         if ($continue -and $script:TdmState.Session) {
-            $seen = Get-TaDaMooTranscriptSince
-            if ($seen) { $body += "`n`n[the terminal since your last answer: what the person ran and what it printed]`n" + $seen }
+            if (-not $isCommand) {
+                $seen = Get-TaDaMooTranscriptSince
+                if ($seen) { $body += "`n`n[the terminal since your last answer: what the person ran and what it printed]`n" + $seen }
+            }
         } else {
             New-TaDaMooSession $s $info.cwd
+        }
+        if ($isCommand) {
+            $send = Invoke-TaDaMooSlash $body $s                 # a command of the Chat: /effort, /mode, /status, /init ...; a first word that is no command is a question
+            if ($null -ne $send) { $body = $send } else { $isCommand = $false }
+            if ($isCommand -and -not $body) { Set-TaDaMooMark; return }
         }
         $command = Send-TaDaMooMessage $body $s
         Set-TaDaMooMark
         if ($command) { $script:TdmState.Pending = $command }
     } catch { Write-TaDaMooStep ([string]$_) }
+    finally { Restore-TaDaMooEncoding $oldEncoding }
 }
 
 function Set-TaDaMooPending {

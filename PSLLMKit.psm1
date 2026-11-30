@@ -7,6 +7,8 @@ $ModuleRoot = $PSScriptRoot
 . "$ModuleRoot\Private\ProcessRunner.ps1"
 . "$ModuleRoot\Private\HttpServer.ps1"
 . "$ModuleRoot\Private\TaDaMoo.ps1"
+. "$ModuleRoot\Private\Slash.ps1"
+. "$ModuleRoot\Private\Editor.ps1"
 
 # Public
 . "$ModuleRoot\Public\Start-LLMServer.ps1"

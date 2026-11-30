@@ -26,6 +26,27 @@ function Enable-TaDaMooPrefix {
         }
         [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
     }
+    # Tab after the prefix and a slash opens the menu of the commands of the Chat; anywhere else Tab does what it did
+    $bound = Get-PSReadLineKeyHandler -Bound | Where-Object { $_.Key -eq 'Tab' } | Select-Object -First 1
+    $script:TdmTabFunction = if ($bound -and $bound.Function) { [string]$bound.Function } else { 'TabCompleteNext' }
+    Set-PSReadLineKeyHandler -Key Tab -BriefDescription 'TaDaMooCommands' -LongDescription 'After the TaDaMoo prefix and a slash, Tab opens the menu of the commands' -ScriptBlock {
+        param($key, $arg)
+        $line = $null; $cursor = $null
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+        $prefix = [regex]::Escape((Get-TaDaMooSettings).prefix)
+        $m = [regex]::Match([string]$line, '^(\s*' + $prefix + '{1,2}\s*)/(\S*)$')
+        if ($m.Success -and $cursor -eq ([string]$line).Length) {
+            $oldEncoding = Use-TaDaMooUtf8
+            try {
+                $head = $m.Groups[1].Value
+                $name = Select-TaDaMooCommand -Query $m.Groups[2].Value -Settings (Get-TaDaMooSettings) -Column ($head.Length + 1 + $m.Groups[2].Value.Length)
+            } finally { Restore-TaDaMooEncoding $oldEncoding }
+            if ($name) { [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, ([string]$line).Length, $head + '/' + $name + ' ') }
+        } else {
+            $method = [Microsoft.PowerShell.PSConsoleReadLine].GetMethod($script:TdmTabFunction)
+            if ($method) { $null = $method.Invoke($null, @($null, $null)) } else { [Microsoft.PowerShell.PSConsoleReadLine]::TabCompleteNext() }
+        }
+    }
     # a command written by the agent is put on the next prompt as soon as the shell waits for input
     $null = Register-EngineEvent -SourceIdentifier 'PowerShell.OnIdle' -SupportEvent -Action { Set-TaDaMooPending }          # does nothing when nothing is waiting
     # the window's conversation and its transcript file go away with it
@@ -49,6 +70,7 @@ function Disable-TaDaMooPrefix {
     [CmdletBinding()]
     param()
     Set-PSReadLineKeyHandler -Key Enter -Function AcceptLine
+    Set-PSReadLineKeyHandler -Key Tab -Function $(if ($script:TdmTabFunction) { $script:TdmTabFunction } else { 'TabCompleteNext' })
     Unregister-Event -SourceIdentifier 'PowerShell.OnIdle' -ErrorAction SilentlyContinue
     Unregister-Event -SourceIdentifier 'PowerShell.Exiting' -ErrorAction SilentlyContinue
     Close-TaDaMooTerminal
