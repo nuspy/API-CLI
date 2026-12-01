@@ -280,8 +280,11 @@ function Send-TaDaMooMessage {
             do {
                 if ($ed -and (& $script:TdmKeys.Available)) {
                     $k = & $script:TdmKeys.Read
+                    $ed.Detect = [bool]$script:TdmKeys.Paste
                     $r = Update-TaDaMooEditor $ed $k
-                    if ($r -eq 'submit') { Submit-TaDaMooWhileBusy $ed $Settings } else { Show-TaDaMooEditor $ed }
+                    if ($r -eq 'submit') { Submit-TaDaMooWhileBusy $ed $Settings }
+                    elseif ($ed.Detect -and (Test-TaDaMooKeysWaiting)) { $ed.ShownAt = [Diagnostics.Stopwatch]::GetTimestamp() }
+                    else { Show-TaDaMooEditor $ed }
                 } else { Start-Sleep -Milliseconds 25 }
             } while ((Get-Date) -lt $until)
             try {

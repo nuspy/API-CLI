@@ -5,14 +5,27 @@
 # row and the column of the cursor are known from the text alone.
 
 # where the keys come from while the agent works (replaced by the checks)
-$script:TdmKeys = @{ Available = { [Console]::KeyAvailable }; Read = { [Console]::ReadKey($true) } }
+$script:TdmKeys = @{ Available = { [Console]::KeyAvailable }; Read = { [Console]::ReadKey($true) }; Paste = $true }
 
 function New-TaDaMooEditor {
     param([string]$Label = 'tadamoo> ')
-    @{ Label = $Label; Buf = ''; Pos = 0; Sel = 0; Closed = $false; Hist = -1; Draft = ''; CursorRow = 0; Drawn = $false; Commands = $null; Settings = $null; Width = 0 }
+    @{ Label = $Label; Buf = ''; Pos = 0; Sel = 0; Closed = $false; Hist = -1; Draft = ''; CursorRow = 0; Drawn = $false; Commands = $null; Settings = $null; Width = 0; Detect = $false; ShownAt = 0 }
 }
 
 function Test-TaDaMooWordChar { param([char]$C) [char]::IsLetterOrDigit($C) -or $C -eq [char]'_' }
+
+function Test-TaDaMooKeysWaiting {
+    try { [Console]::KeyAvailable } catch { $false }
+}
+
+function Test-TaDaMooPaste {
+    # true when the key just read is part of a paste, not a person pressing it: it came with no wait after the editor was last drawn, or more keys are already waiting.
+    # Only an editor on a real console looks (Detect); the checks that feed keys by hand do not.
+    param([hashtable]$Ed)
+    if (-not $Ed.Detect) { return $false }
+    $ms = ([Diagnostics.Stopwatch]::GetTimestamp() - $Ed.ShownAt) * 1000.0 / [Diagnostics.Stopwatch]::Frequency
+    ($ms -lt 15) -or (Test-TaDaMooKeysWaiting)
+}
 
 function Get-TaDaMooSegments {
     # the rows the text takes, as (Start, Len) in the string: a line of the text longer than the room in a row goes on in the next row
@@ -95,6 +108,7 @@ function Show-TaDaMooEditor {
     if ($up -gt 0) { $out.Write("$esc[$up" + 'A') }
     $out.Write("$esc[" + ($col + 1) + 'G')
     $Ed.CursorRow = $cursorRow; $Ed.Drawn = $true
+    $Ed.ShownAt = [Diagnostics.Stopwatch]::GetTimestamp()
 }
 
 function Out-TaDaMooLine {
@@ -120,7 +134,7 @@ function Move-TaDaMooWord {
 
 function Update-TaDaMooEditor {
     # one key into the editor. Returns 'submit' when the text is to be sent, 'eof' for Ctrl+D on an empty line, else 'none'.
-    # Enter sends; Shift+Enter, or a backslash before Enter, goes to a new line. Left and Right move; with Ctrl a word; Up and Down move between the rows of the text and, past its first
+    # Enter sends; Shift+Enter, or a backslash before Enter, goes to a new line, and so does every Enter of a paste (the lines of a pasted text are not sent one by one). Left and Right move; with Ctrl a word; Up and Down move between the rows of the text and, past its first
     # or last row, through the lines sent before (what was being typed comes back when the way down ends); Shift+Delete takes away a word.
     param([hashtable]$Ed, $Key)
     $shift = [bool]($Key.Modifiers -band [ConsoleModifiers]::Shift)
@@ -130,7 +144,9 @@ function Update-TaDaMooEditor {
     $width = if ($Ed.Width -gt 0) { $Ed.Width } else { Get-TaDaMooWidth }
     switch ($Key.Key) {
         'Enter' {
-            if ($shift) { $Ed.Buf = $Ed.Buf.Insert($Ed.Pos, "`n"); $Ed.Pos++; $Ed.Sel = 0; return 'none' }
+            $pasted = (-not $ctrl) -and $Ed.Buf.Length -gt 0 -and (Test-TaDaMooPaste $Ed)
+            if ($pasted -and $Key.KeyChar -eq [char]10 -and $Ed.Pos -gt 0 -and $Ed.Buf[$Ed.Pos - 1] -eq [char]10) { return 'none' }       # the line feed that follows the carriage return of a pasted line break
+            if ($shift -or $pasted) { $Ed.Buf = $Ed.Buf.Insert($Ed.Pos, "`n"); $Ed.Pos++; $Ed.Sel = 0; return 'none' }
             if ($Ed.Pos -gt 0 -and $Ed.Buf[$Ed.Pos - 1] -eq [char]92) { $Ed.Buf = $Ed.Buf.Remove($Ed.Pos - 1, 1).Insert($Ed.Pos - 1, "`n"); $Ed.Sel = 0; return 'none' }
             if ($chosen -and $Ed.Buf.Substring(1) -ne [string]$chosen.name) {
                 if (-not $chosen.args -and $chosen.kind -ne 'ask') { $Ed.Buf = '/' + [string]$chosen.name; $Ed.Pos = $Ed.Buf.Length; return 'submit' }
@@ -138,7 +154,11 @@ function Update-TaDaMooEditor {
             }
             return 'submit'
         }
-        'Tab' { if ($chosen) { $Ed.Buf = '/' + [string]$chosen.name + ' '; $Ed.Pos = $Ed.Buf.Length; $Ed.Sel = 0 }; return 'none' }
+        'Tab' {
+            if ($chosen) { $Ed.Buf = '/' + [string]$chosen.name + ' '; $Ed.Pos = $Ed.Buf.Length; $Ed.Sel = 0 }
+            elseif (Test-TaDaMooPaste $Ed) { $Ed.Buf = $Ed.Buf.Insert($Ed.Pos, '    '); $Ed.Pos += 4; $Ed.Closed = $false; $Ed.Sel = 0 }        # the indent of a pasted text
+            return 'none'
+        }
         'RightArrow' {
             if ($chosen -and $Ed.Pos -eq $Ed.Buf.Length) { $Ed.Buf = '/' + [string]$chosen.name + ' '; $Ed.Pos = $Ed.Buf.Length; $Ed.Sel = 0 }
             elseif ($ctrl) { $Ed.Pos = Move-TaDaMooWord $Ed.Buf $Ed.Pos 1 }
@@ -197,10 +217,11 @@ function Read-TaDaMooLine {
     param([string]$Prompt = 'tadamoo', [hashtable]$Settings, [hashtable]$Editor, [scriptblock]$KeySource = { [Console]::ReadKey($true) })
     $ed = if ($Editor) { $Editor } else { New-TaDaMooEditor -Label ($Prompt + '> ') }
     $ed.Settings = $Settings
+    $ed.Detect = -not $PSBoundParameters.ContainsKey('KeySource')          # the keys of a console are looked at for a paste; keys handed in by a check are not
     $script:TdmState.Editor = $ed
     try {
         while ($true) {
-            Show-TaDaMooEditor $ed
+            if ($ed.Detect -and (Test-TaDaMooKeysWaiting)) { $ed.ShownAt = [Diagnostics.Stopwatch]::GetTimestamp() } else { Show-TaDaMooEditor $ed }        # a paste is drawn once, when it has all come
             $k = & $KeySource
             $r = Update-TaDaMooEditor $ed $k
             if ($r -eq 'eof') { Hide-TaDaMooEditor $ed; [Console]::Out.WriteLine(''); return $null }

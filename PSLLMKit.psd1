@@ -1,6 +1,6 @@
 @{
     RootModule        = 'PSLLMKit.psm1'
-    ModuleVersion     = '0.6.0'
+    ModuleVersion     = '0.6.1'
     GUID              = '3f8e7d6c-5b4a-4321-9876-fedcba987654'
     Author            = 'PSLLMKit'
     CompanyName       = 'Community'

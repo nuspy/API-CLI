@@ -56,6 +56,7 @@ Enable-TaDaMooPrefix        # Invio manda all'harness le righe che cominciano co
 - Si può scrivere mentre l'agente lavora: la riga arriva all'agente come nella Chat (unita al lavoro, in coda o fatta prima) e il terminale dice cosa è stato deciso. Un server che non risponde per un po' non chiude il terminale: lo dice e riprova.
 - Ogni conversazione del terminale ha un nome, dato dal server (un aggettivo e un nome, come `exciting-chair`), resta salvata e compare nell'elenco di Agentic coding insieme alle altre della stessa cartella, che sono raggruppate sotto la cartella. Solo una conversazione in cui non è stato detto niente viene cancellata all'uscita.
 - `tadamoo --continue` (o `--continua`, o `-Continue`) riprende l'ultima conversazione usata in questa cartella, anche una aperta da Agentic coding, e mostra la sua storia con gli stessi colori; senza, ne comincia una nuova. `/resume` elenca quelle della cartella (`/resume all`: di tutte), `/resume <numero>` passa a una e ne mostra la storia, `/rename <nome>` la rinomina. Più conversazioni separate possono convivere nella stessa cartella.
+- Incollando più righe, ogni a capo diventa una riga nuova nel prompt e non invia: invii tu con un `Enter` (un `Tab` incollato diventa 4 spazi). `Shift+Enter`, o una barra rovesciata prima di `Enter`, vanno a capo anche quando si scrive.
 - Le risposte sono disegnate dal server con la libreria `rich` (titoli, elenchi, tabelle, codice con la sintassi) e i passi dell'agente sono colorati per tipo di lavoro.
 
 ## Struttura

@@ -12,7 +12,7 @@ function Invoke-TaDaMoo {
         A command the agent wants in your shell is left on the prompt, waiting for Enter.
     #>
     [CmdletBinding()]
-    param([ValidateSet('', 'none', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')][string]$Effort = '', [Alias('Continua')][switch]$Continue, [Parameter(ValueFromRemainingArguments)][string[]]$Task)
+    param([ValidateSet('', 'none', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')][string]$Effort = '', [Alias('Continua')][switch]$Continue, [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Task)
     if ($Task -and (@($Task) | Where-Object { $_ -in '--continue', '--continua' })) {      # the double hyphen is not a parameter of PowerShell: it comes as a word
         $Continue = [switch]$true
         $Task = @($Task | Where-Object { $_ -notin '--continue', '--continua' })
