@@ -128,6 +128,7 @@ function Invoke-TaDaMooSlash {
     switch ([string]$r.action) {
         'new_session' { New-TaDaMooSession $Settings (Get-TaDaMooTerminalInfo).cwd -Say }
         'resume' { Resume-TaDaMooSession ([string]$r.value) $Settings }
+        'follow' { $cmd = Send-TaDaMooMessage '' $Settings $null -Follow; if ($cmd) { $script:TdmState.Pending = $cmd; Set-TaDaMooPending } }       # a run that is not a message (a skill): what it does is shown as for a message
         'copy' { try { Set-Clipboard -Value ([string]$r.value) } catch { Write-TaDaMooStep ([string]$_) } }
         'export' {
             $file = Join-Path (Get-Location -PSProvider FileSystem).ProviderPath ("tadamoo-$id.txt")

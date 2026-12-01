@@ -333,9 +333,9 @@ function Submit-TaDaMooWhileBusy {
 function Send-TaDaMooMessage {
     # sends one message and prints what the agent does until it is done; returns the command it wants on the prompt, or ''.
     # With -Editor the person goes on typing while it works: a line sent then is looked at by the agent (joined to the task, queued, or done first).
-    param([string]$Text, [hashtable]$Settings, [hashtable]$Editor)
+    param([string]$Text, [hashtable]$Settings, [hashtable]$Editor, [switch]$Follow)
     $id = $script:TdmState.Session
-    $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/send" -Body @{ text = $Text; terminal = (Get-TaDaMooTerminalInfo) } -Settings $Settings
+    if (-not $Follow) { $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$id/send" -Body @{ text = $Text; terminal = (Get-TaDaMooTerminalInfo) } -Settings $Settings }
     $command = ''; $last = ''; $finished = $false; $silent = $false
     $ed = $Editor
     if ($ed) { $ed.Settings = $Settings; $script:TdmState.Editor = $ed; Show-TaDaMooEditor $ed }
