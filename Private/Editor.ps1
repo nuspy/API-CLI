@@ -5,7 +5,7 @@
 # row and the column of the cursor are known from the text alone.
 
 # where the keys come from while the agent works (replaced by the checks)
-$script:TdmKeys = @{ Available = { [Console]::KeyAvailable }; Read = { [Console]::ReadKey($true) }; Paste = $true }
+$script:TdmKeys = @{ Available = { [Console]::KeyAvailable }; Read = { [Console]::ReadKey($true) }; Paste = $true; Line = { param($Prompt) Read-Host $Prompt } }
 
 function New-TaDaMooEditor {
     param([string]$Label = 'tadamoo> ')

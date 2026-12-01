@@ -219,10 +219,75 @@ function Set-TaDaMooMark {
     $script:TdmState.Mark = if ($path -and (Test-Path -LiteralPath $path)) { (Get-Item -LiteralPath $path).Length } else { 0 }
 }
 
+function ConvertTo-TaDaMooCardAnswer {
+    # the questions of a card (the agent's ask_user) put to the person in the terminal, one after the other; returns the answer as the page sends it ("ask:" and a JSON text)
+    # Numbers choose an option; Enter takes the recommended one; 0 skips every question and c answers in the chat; a text that is no number is the person's own answer where that is allowed.
+    param($Ask, [string]$Lang, [scriptblock]$ReadLine, [scriptblock]$Say)
+    $it = $Lang -ne 'en'
+    $esc = [char]27
+    $answers = @{}
+    if ($Ask.intro) { & $Say "$esc[33m$($Ask.intro)$esc[0m" }
+    $help = if ($it) { '0 salta le domande, c risponde nella chat' } else { '0 skips the questions, c answers in the chat' }
+    foreach ($q in @($Ask.questions)) {
+        $kind = [string]$q.kind
+        $opts = @($q.options)
+        $required = $q.required -ne $false
+        $other = [bool]$q.allow_other
+        & $Say "$esc[33m? $($q.text)$esc[0m"
+        for ($i = 0; $i -lt $opts.Count; $i++) {
+            $mark = if ($opts[$i].recommended) { if ($it) { ' (consigliata)' } else { ' (recommended)' } } else { '' }
+            $desc = if ($opts[$i].description) { "  - $($opts[$i].description)" } else { '' }
+            & $Say ("  {0}. {1}{2}{3}" -f ($i + 1), $opts[$i].label, $mark, $desc)
+        }
+        $recommended = @($opts | Where-Object { $_.recommended } | ForEach-Object { [string]$_.id })
+        $picked = @(); $text = ''
+        while ($true) {
+            $prompt = switch ($kind) {
+                'free'  { if ($q.default) { "$(if ($it) { 'scrivi la risposta' } else { 'type the answer' }) [$($q.default)], $help" } else { "$(if ($it) { 'scrivi la risposta' } else { 'type the answer' }), $help" } }
+                'multi' { "$(if ($it) { 'numeri separati da virgola' } else { 'numbers separated by commas' }), $help" }
+                default { "$(if ($it) { "scegli 1-$($opts.Count)" } else { "choose 1-$($opts.Count)" })$(if ($other) { if ($it) { ' o scrivi la tua' } else { ' or type your own' } }), $help" }
+            }
+            $line = ([string](& $ReadLine $prompt)).Trim()
+            if ($line -eq '0') { return 'ask:' + (@{ status = 'skipped'; answers = @{} } | ConvertTo-Json -Compress) }
+            if ($line -eq 'c') { return 'ask:' + (@{ status = 'chat'; answers = @{} } | ConvertTo-Json -Compress) }
+            if ($kind -eq 'free') {
+                $text = if ($line) { $line } else { [string]$q.default }
+                if ($text -or -not $required) { break }
+                continue
+            }
+            if (-not $line) {
+                if ($recommended.Count) { $picked = if ($kind -eq 'multi') { $recommended } else { @($recommended[0]) }; break }
+                if (-not $required) { break }
+                continue
+            }
+            $numbers = @($line -split '[,\s]+' | Where-Object { $_ })
+            $ok = $numbers.Count -gt 0
+            $chosen = @()
+            foreach ($w in $numbers) { $n = 0; if ([int]::TryParse($w, [ref]$n) -and $n -ge 1 -and $n -le $opts.Count) { $chosen += [string]$opts[$n - 1].id } else { $ok = $false } }
+            if ($ok -and ($kind -eq 'multi' -or $chosen.Count -eq 1)) { $picked = @($chosen | Select-Object -Unique); break }
+            if (-not $ok -and $other) { $text = $line; break }
+        }
+        $answers[[string]$q.id] = @{ picked = [string[]]$picked; text = $text }
+    }
+    'ask:' + (@{ status = 'submitted'; answers = $answers } | ConvertTo-Json -Compress -Depth 5)
+}
+
 function Send-TaDaMooAnswer($Ask, [hashtable]$Settings) {
     # a question the agent waits on (permission to run something): asked here, in the terminal; Enter alone is the last choice, which is a refusal
     $ed = $script:TdmState.Editor
     if ($ed) { Hide-TaDaMooEditor $ed }
+    $read = if ($script:TdmKeys.Line) { $script:TdmKeys.Line } else { { param($Prompt) Read-Host $Prompt } }
+    if (@($Ask.questions).Count) {                                  # a card of questions: asked here, and answered as the page would
+        $value = ConvertTo-TaDaMooCardAnswer $Ask ([string]$Settings.lang) $read { param($Text) [Console]::Out.WriteLine($Text) }
+        $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$($script:TdmState.Session)/answer" -Body @{ ask = $Ask.id; value = $value } -Settings $Settings
+        return
+    }
+    if ($Ask.free) {                                                 # a code the agent needs (a second factor): typed here
+        [Console]::Out.WriteLine("$([char]27)[33m? $($Ask.question)$([char]27)[0m")
+        $code = [string](& $read $(if ($Settings.lang -eq 'en') { 'code' } else { 'codice' }))
+        $null = Invoke-TaDaMooApi -Method POST -Path "/api/agent/sessions/$($script:TdmState.Session)/answer" -Body @{ ask = $Ask.id; value = $code.Trim() } -Settings $Settings
+        return
+    }
     $options = @($Ask.options | Where-Object { $_.value })
     if (-not $options) { Write-TaDaMooStep "the agent asks: $($Ask.question) (answer it in the TaDaMoo page)"; return }
     [Console]::Out.WriteLine("$([char]27)[33m? $($Ask.question)$([char]27)[0m")
